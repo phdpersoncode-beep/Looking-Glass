@@ -31,8 +31,12 @@ def open_file(page,name):
 def start_reply(page, card=None):
     if card is None:
         card = page.locator('.thread.active')
-    card.locator('[data-action=open-reply]').click()
-    return card.locator('.reply-form textarea')
+    field = card.locator('.reply-form textarea')
+    if field.is_visible():
+        field.focus()
+    else:
+        card.locator('[data-action=open-reply]').click()
+    return field
 
 
 def test_markdown_tables(workspace_page):

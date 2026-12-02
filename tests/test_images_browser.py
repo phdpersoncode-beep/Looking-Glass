@@ -109,6 +109,27 @@ def test_jpeg_paste_survives_typing_and_tab_switch(workspace_page):
     page.keyboard.press('Control+s')
     assert (root/'other.md').read_text()=='Other document'
 
+
+@pytest.mark.parametrize('workspace_page',['chromium','firefox'],indirect=True)
+@pytest.mark.parametrize('line_break',['\n','\r\n'])
+def test_clipboard_image_splits_line_and_places_caret_below(workspace_page,line_break):
+    root,page,url,ws=workspace_page
+    note=root/'notes.md'
+    note.write_bytes(f'Before after{line_break}Last line.{line_break}'.encode())
+    page.goto(url);open_file(page,'notes.md')
+    editor=page.locator('.cm-content')
+    editor.click()
+    page.keyboard.press('Control+Home')
+    for _ in 'Before ':page.keyboard.press('ArrowRight')
+    paste_clipboard_image(page,clipboard_pixels(),'Screenshot.png','image/png')
+    expect(page.locator('.markdown-image img')).to_be_visible()
+    page.keyboard.insert_text('Continue ')
+    page.keyboard.press('Control+s')
+    expect(page.locator('#dirty')).to_have_text('')
+    before,image,after,last,empty=note.read_bytes().decode().split(line_break)
+    assert before=='Before ' and after=='Continue after' and last=='Last line.' and not empty
+    assert image.startswith('![](.looking-glass/images/') and image.endswith('_Screenshot.png)')
+
 @pytest.fixture(autouse=True)
 def no_native_dialogs(workspace_page):
     _,page,_,_=workspace_page
@@ -316,6 +337,15 @@ def test_arrow_navigation_keeps_image_dom_and_explicit_source_edit(workspace_pag
     expect(page.locator('.markdown-image img')).to_be_visible()
     page.evaluate('''()=>{window.heldImage=document.querySelector('.markdown-image');window.heldURL=window.heldImage.querySelector('img').src;window.imageChanges=0;window.imageObserver=new MutationObserver(records=>{for(const r of records)for(const n of r.removedNodes)if(n===window.heldImage||n.contains?.(window.heldImage))window.imageChanges++;});window.imageObserver.observe(document.querySelector('.cm-content'),{childList:true,subtree:true});}''')
     page.locator('.cm-content').click();page.keyboard.press('Control+Home')
+    cursor=page.locator('.cm-cursor-primary')
+    expect(cursor).to_be_visible()
+    for _ in 'Before.\n\n':page.keyboard.press('ArrowRight')
+    expect(cursor).to_be_hidden()
+    page.keyboard.press('ArrowRight')
+    expect(cursor).to_be_hidden()
+    page.keyboard.press('ArrowRight')
+    expect(cursor).to_be_visible()
+    page.keyboard.press('Control+Home')
     for _ in range(8):page.keyboard.press('ArrowDown')
     for _ in range(8):page.keyboard.press('ArrowUp')
     for _ in range(45):page.keyboard.press('ArrowRight')

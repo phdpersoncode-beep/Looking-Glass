@@ -159,12 +159,13 @@ or attachment changes, and resolve or reopen actions. Opening the thread clears
 the dot for the version you opened. The browser remembers this for each workspace.
 Writing or editing your own comment keeps an already-read thread read. Unviewed
 changes from another writer still show the dot.
-Click the amber unread count beneath search or check **Unread only** to filter
-the sidebar and passage navigation to unread threads in the current file scope.
-Click either control again to clear the filter. The count stays available while
-the filter is active, even after you read the last thread.
-Clicking a thread card's general area opens spotlight too; text selection, links,
-and embedded controls keep their normal behavior. Search stays in the same position
+The icons below **Search threads** toggle **Across files**, **Show resolved threads**,
+**Only unattached**, and **Unread only**. The amber count also toggles the unread
+filter in the current file scope. The count disappears when the last thread is
+read. Use the **Unread only** icon in **All discussions** to clear the filter.
+Clicking a thread card or its collapsed preview opens spotlight and the reply box.
+Text selection, links, and embedded controls keep their normal behavior, and only
+one reply box is mounted at a time. Search stays in the same position
 above the spotlight header, with a total thread count for the selected file scope.
 While spotlight is open and the sidebar or a thread has focus, **←/→** moves through
 the scoped, filtered thread list, **↑** focuses search, and **↓** opens and focuses

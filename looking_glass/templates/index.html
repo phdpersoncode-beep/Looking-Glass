@@ -98,10 +98,22 @@
     <div id="thread-search-status" role="status" aria-live="polite" hidden></div>
     <div class="discussion-content">
     <div class="thread-filters" role="group" aria-label="Discussion filters">
-    <label class="thread-scope"><input type="checkbox" role="switch" id="thread-scope" aria-label="Across files"><span>Across files</span></label>
-    <label class="resolved-toggle"><input type="checkbox" id="show-resolved" aria-label="Show resolved threads"><span>Show resolved</span></label>
-    <label><input type="checkbox" id="only-unattached"><span>Only unattached</span></label>
-    <label><input type="checkbox" id="only-unread" aria-controls="threads"><span>Unread only</span></label>
+      <label title="Across files">
+        <input type="checkbox" role="switch" id="thread-scope" aria-label="Across files">
+        <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3H4a1 1 0 0 0-1 1v9"/><rect x="7" y="6" width="10" height="11" rx="1.5"/><path d="M10 10h4m-4 3h4"/></svg>
+      </label>
+      <label title="Show resolved threads">
+        <input type="checkbox" id="show-resolved" aria-label="Show resolved threads">
+        <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m6.8 10 2.2 2.2 4.2-4.4"/></svg>
+      </label>
+      <label title="Only unattached">
+        <input type="checkbox" id="only-unattached" aria-label="Only unattached">
+        <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7.7 12.3-1 1a2.1 2.1 0 0 1-3-3l2.8-2.8m5.8.2 1-1a2.1 2.1 0 0 1 3 3l-2.8 2.8M4 4l12 12"/></svg>
+      </label>
+      <label title="Unread only">
+        <input type="checkbox" id="only-unread" aria-label="Unread only" aria-controls="threads">
+        <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5H5a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3M3.3 7l6.7 5 3-2.2"/><circle cx="16" cy="5.5" r="1.8" fill="currentColor" stroke="none"/></svg>
+      </label>
     </div>
     <div id="threads-loading" role="status" aria-live="polite" hidden><span class="loading-ring" aria-hidden="true"></span><span>Loading discussions</span></div>
     <div id="threads" aria-busy="false"><div class="empty-discussions">Select text or code to leave a comment.<p>Feedback opens a conversation. Edits stay yours to make.</p></div></div>

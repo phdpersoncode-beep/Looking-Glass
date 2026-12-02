@@ -2,7 +2,10 @@
 
 Paste PNG/JPEG clipboard images (including OS screenshots) into a Markdown
 editor. Each paste gets a new SHA-256 identifier, even when the bytes match a
-previous paste. Looking Glass inserts `![](.looking-glass/images/<hash>_<name>)`.
+previous paste. Looking Glass inserts `![](.looking-glass/images/<hash>_<name>)`
+on its own line and moves the caret to the new line below it. In Live Markdown,
+the caret is hidden at the edges of a rendered image, and the arrow keys move
+across the image as a single unit.
 The current bytes are saved under that name in `.looking-glass/images/`; SQLite
 stores the current image and an immutable original for recovery. Include the
 whole `.looking-glass` directory in workspace backups.

@@ -93,8 +93,7 @@ def test_thread_references_open_target_file_and_preserve_drafts(workspace_page, 
 
 
 @pytest.mark.parametrize('workspace_page', ['chromium', 'firefox'], indirect=True)
-@pytest.mark.parametrize('filter_font', ['default', 'wide'])
-def test_horizontal_filters_counts_search_and_copy_keep_thread_state(workspace_page, filter_font):
+def test_horizontal_filters_counts_search_and_copy_keep_thread_state(workspace_page):
     root, page, url, ws = workspace_page
     (root/'note.txt').write_text('First passage.\n\nLost passage.')
     version = ws.read('note.txt')['version']
@@ -105,9 +104,6 @@ def test_horizontal_filters_counts_search_and_copy_keep_thread_state(workspace_p
     closed = ws.create_thread('note.txt', 0, 5, 'Closed', 'Reviewer', ws.read('note.txt')['version'])
     ws.update_thread(closed['id'], resolved=True)
     page.goto(url); open_file(page, 'note.txt')
-    if filter_font == 'wide':
-        # Wider system-font metrics must not push a checkbox onto another row.
-        page.add_style_tag(content='.thread-filters label{font-family:monospace}')
     expect(page.locator('#thread-total')).to_have_text('3 threads · 2 open · 1 closed')
     lost_card = page.locator(f'.thread[data-thread="{lost["id"]}"]')
     first_card = page.locator(f'.thread[data-thread="{first["id"]}"]')
@@ -146,11 +142,20 @@ def test_horizontal_filters_counts_search_and_copy_keep_thread_state(workspace_p
             if page.locator('html').get_attribute('data-theme') != theme:
                 page.locator('#theme').click()
             settle(page)
-            boxes = page.locator('.thread-filters label').evaluate_all('els=>els.map(el=>({y:el.getBoundingClientRect().y,right:el.getBoundingClientRect().right}))')
+            filters = page.get_by_role('group', name='Discussion filters')
+            icons = filters.locator('label svg')
+            expect(icons).to_have_count(4)
+            boxes = filters.locator('label').evaluate_all('els=>els.map(el=>el.getBoundingClientRect().toJSON())')
             assert max(box['y'] for box in boxes)-min(box['y'] for box in boxes) < 2
-            assert max(box['right'] for box in boxes) <= page.locator('#discussion-sidebar').bounding_box()['x']+page.locator('#discussion-sidebar').bounding_box()['width']
-            inputs = page.locator('.thread-filters input').evaluate_all('els=>els.map(el=>el.getBoundingClientRect().y+el.getBoundingClientRect().height/2)')
-            assert max(inputs)-min(inputs) < 2
+            group = filters.bounding_box()
+            assert abs(max(box['right'] for box in boxes)-(group['x']+group['width']-12)) < 2
+            assert max(box['width'] for box in boxes) <= 28
+            unread = filters.get_by_role('checkbox', name='Unread only')
+            unread.press('Space')
+            expect(unread).to_be_checked()
+            assert unread.evaluate("el=>getComputedStyle(el.parentElement).boxShadow !== 'none'")
+            unread.press('Space')
+            expect(unread).not_to_be_checked()
         # Exercise the smallest supported sidebar through its keyboard control.
         page.locator('#discussion-resize').focus(); page.keyboard.press('Home')
         boxes = page.locator('.thread-filters input').evaluate_all('els=>els.map(el=>({y:el.getBoundingClientRect().y,right:el.getBoundingClientRect().right}))')

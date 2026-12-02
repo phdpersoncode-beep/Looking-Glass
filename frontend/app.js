@@ -74,7 +74,7 @@ const threadPreviews=createThreadPreviews($('#threads'),$('#surface'),readThread
 const threadSpotlight=createThreadSpotlight($('.discussion-sidebar'),()=>appStore.state);
 function clearSpotlight(){appStore.dispatch({type:'SPOTLIGHT_CLEARED'});}
 function clearThreadFocus(){appStore.dispatch({type:'FOCUS_CLEARED'});}
-const threadSearch=createThreadSearchView($('.discussion-sidebar'),{onInput:()=>{cancelSidebarNavigation();if(contextVisit)guard(returnFromOriginal)();appStore.dispatch({type:'FILTERS_CHANGED',filters:{searchQuery:$('#thread-search').value}});clearSpotlight();},onOpen:guard(focusSidebarThread),onRefresh:filterThreads,loadIndex:async (etag,review)=>{
+const threadSearch=createThreadSearchView($('.discussion-sidebar'),{onInput:()=>{cancelSidebarNavigation();if(contextVisit)guard(returnFromOriginal)();appStore.dispatch({type:'FILTERS_CHANGED',filters:{searchQuery:$('#thread-search').value}});clearSpotlight();},onOpen:guard(focusThreadCard),onRefresh:filterThreads,loadIndex:async (etag,review)=>{
   const response=await fetch('/api/thread-search-index'+(review?'?review='+review:''),{headers:{'X-Looking-Glass-Token':token,...(etag?{'If-None-Match':etag}:{})}});
   if(!response.ok&&response.status!==304)throw new Error('Unable to search other discussions.');
   return {data:response.status===304?null:await response.json(),etag:response.headers.get('ETag')};
@@ -337,7 +337,7 @@ class MermaidDiagram extends WidgetType {
 }
 function markdownDiagrams(preview){for(const code of preview.querySelectorAll('pre code.language-mermaid')){const source=code.textContent;renderMermaid(code.parentElement,source);}}
 function tableDecorations(state){
-  const ranges=[],editing=state.field(blockEditing),spans=state.field(spanField),e=entry(),review=e?.reviewField&&state.field(e.reviewField,false)?reviewRanges(state.field(e.reviewField).segments,true):[];
+  const ranges=[],images=[],editing=state.field(blockEditing),spans=state.field(spanField),e=entry(),review=e?.reviewField&&state.field(e.reviewField,false)?reviewRanges(state.field(e.reviewField).segments,true):[];
   const math=markdownMathRanges(state.doc.toString()),occupied=[],mathGaps=new Set();
   if(editing)ranges.push(Decoration.widget({block:true,side:-1,widget:new MarkdownSourceControl(editing.kind||'table')}).range(state.doc.lineAt(Math.min(editing.from,state.doc.length)).from));
   syntaxTree(state).iterate({enter(node){
@@ -352,7 +352,9 @@ function tableDecorations(state){
   for(const image of imageRanges(state.doc.toString())){
     if(occupied.some(r=>r.from<image.to&&r.to>image.from)||editing&&editing.from<=image.to&&editing.to>=image.from)continue;
     const line=state.doc.lineAt(image.from),block=line.from===image.from&&line.to===image.to;
-    ranges.push(Decoration.replace({block,widget:new MarkdownImage(state.doc.sliceString(image.from,image.to),image.href,image.alt)}).range(image.from,image.to));
+    const replacement=Decoration.replace({block,widget:new MarkdownImage(state.doc.sliceString(image.from,image.to),image.href,image.alt)}).range(image.from,image.to);
+    ranges.push(replacement);
+    images.push(replacement);
   }
   for(const formula of math){
     if(occupied.some(r=>r.from<formula.to&&r.to>formula.from)||editing&&editing.from<=formula.to&&editing.to>=formula.from)continue;
@@ -364,9 +366,22 @@ function tableDecorations(state){
     }
   }
   for(const from of mathGaps)ranges.push(Decoration.line({class:'md-math-gap'}).range(from));
-  return Decoration.set(ranges,true);
+  return {decorations:Decoration.set(ranges,true),images:Decoration.set(images,true)};
 }
-const liveTables=[blockEditing,EditorView.atomicRanges.of(v=>{const editing=v.state.field(blockEditing);return Decoration.set(imageRanges(v.state.doc.toString()).filter(r=>!editing||r.to<editing.from||r.from>editing.to).map(r=>Decoration.mark({}).range(r.from,r.to)));}),StateField.define({create:tableDecorations,update:(_value,tr)=>tableDecorations(tr.state),provide:field=>EditorView.decorations.from(field)})];
+const liveBlocks=StateField.define({
+  create:tableDecorations,
+  update:(_value,tr)=>tableDecorations(tr.state),
+  provide:field=>EditorView.decorations.from(field,value=>value.decorations)
+});
+const liveTables=[
+  blockEditing,liveBlocks,EditorView.atomicRanges.of(v=>v.state.field(liveBlocks).images),
+  EditorView.editorAttributes.compute([liveBlocks,'selection'],state=>{
+    const {head,empty}=state.selection.main;
+    let atImage=false;
+    if(empty)state.field(liveBlocks).images.between(head,head,()=>{atImage=true;});
+    return atImage?{class:'cm-image-caret-hidden'}:{};
+  })
+];
 class MarkdownRule extends WidgetType {
   toDOM(){const el=document.createElement('hr');el.className='md-rule';return el;}
 }
@@ -623,13 +638,22 @@ class MarkdownImage extends WidgetType {
   toDOM(){const host=document.createElement('span'),img=document.createElement('img');img.alt=this.alt;host.append(img);imageTools.mount(img,this.href);return host;}
   ignoreEvent(){return true;}
 }
-function applyImageChanges(e,changes){
-  if(entry()===e&&view){view.dispatch({changes});return;}
-  const tr=(e.state||makeState(e)).update({changes});e.state=tr.state;e.content=tr.state.sliceDoc();e.dirty=e.content!==e.diskContent;
+function applyImageChanges(e,changes,options={}){
+  const spec={changes,...options};
+  if(entry()===e&&view){view.dispatch(spec);return;}
+  const tr=(e.state||makeState(e)).update(spec);e.state=tr.state;e.content=tr.state.sliceDoc();e.dirty=e.content!==e.diskContent;
+  mapImagePastes(e,tr.changes);
   if(e.reviewField){queueReviewOperations(e,operationsFor(tr),tr.state.field(e.reviewField).segments);scheduleReviewSave(e);}
   if(entry()===e)mountDocument(e);updateToolbar();renderTabs();
 }
 const pendingImagePastes=new Set();
+function mapImagePastes(e,changes){
+  for(const pending of pendingImagePastes){
+    if(pending.e!==e)continue;
+    pending.from=changes.mapPos(pending.from,1);
+    pending.to=changes.mapPos(pending.to,1);
+  }
+}
 function pasteImage(event,editor,e){
   if(e.kind||editor.state.readOnly||!['md','markdown'].includes(ext(e.path)))return false;
   const files=[...event.clipboardData?.items||[]].filter(i=>i.kind==='file'&&['image/png','image/jpeg'].includes(i.type)).map(i=>i.getAsFile()).filter(Boolean);
@@ -638,8 +662,20 @@ function pasteImage(event,editor,e){
   guard(async()=>{try{
     const images=[];for(const file of files)images.push(await imageTools.upload(file));
     if(tabs.get(e.path)!==e)throw new Error('Images were stored, but the document was closed before insertion.');
-    const changes={from:pending.from,to:pending.to,insert:images.map(image=>`![](${imageLink(image)})`).join('\n')};
-    applyImageChanges(e,changes);
+    const activeEditor=entry()===e?view:null;
+    const state=activeEditor?.state||e.state||makeState(e);
+    const {from,to}=pending;
+    const lines=images.map(image=>`![](${imageLink(image)})`);
+    if(state.doc.lineAt(from).from!==from)lines.unshift('');
+    lines.push('');
+    const insert=Text.of(lines);
+    const selection=state.selection.main;
+    const staysAtPaste=selection.from===from&&selection.to===to;
+    applyImageChanges(e,{from,to,insert},{
+      selection:staysAtPaste?{anchor:from+insert.length}:undefined,
+      scrollIntoView:staysAtPaste&&activeEditor?.hasFocus,
+      userEvent:'input.paste'
+    });
   }finally{pendingImagePastes.delete(pending);}})();return true;
 }
 
@@ -689,7 +725,7 @@ function makeState(e){
     }),
     EditorView.scrollHandler.of(editor=>passagePosition?.editor===editor),
     keymap.of([{key:'Mod-s',run:()=>{guard(saveActive)();return true;}},{key:'Mod-Enter',run:()=>{guard(startComment)();return true;}},indentWithTab]),
-    EditorView.updateListener.of(u=>{if(u.docChanged){for(const pending of pendingImagePastes)if(pending.e===e){pending.from=u.changes.mapPos(pending.from,1);pending.to=u.changes.mapPos(pending.to,1);}if(tracked){if(!u.transactions.some(t=>t.effects.some(effect=>effect.is(remoteReview)))){for(const tr of u.transactions)if(tr.docChanged)queueReviewOperations(e,operationsFor(tr),u.state.field(e.reviewField).segments);scheduleReviewSave(e);}}e.content=u.state.sliceDoc();e.dirty=e.content!==e.diskContent;e.state=u.state;updateToolbar();renderTabs();}if(u.selectionSet)updateToolbar();
+    EditorView.updateListener.of(u=>{if(u.docChanged){mapImagePastes(e,u.changes);if(tracked){if(!u.transactions.some(t=>t.effects.some(effect=>effect.is(remoteReview)))){for(const tr of u.transactions)if(tr.docChanged)queueReviewOperations(e,operationsFor(tr),u.state.field(e.reviewField).segments);scheduleReviewSave(e);}}e.content=u.state.sliceDoc();e.dirty=e.content!==e.diskContent;e.state=u.state;updateToolbar();renderTabs();}if(u.selectionSet)updateToolbar();
       else if(!u.docChanged&&u.view===view&&u.view.plugin(pythonScopeView)&&syntaxTree(u.startState)!==syntaxTree(u.state))updatePythonOutline();
       if(u.selectionSet||u.docChanged||u.viewportChanged||u.geometryChanged)scheduleSelectionTools();
       if(u.docChanged||u.viewportChanged||u.geometryChanged)threadPreviews.schedule();
@@ -1275,10 +1311,10 @@ function filterThreads(){
   if($('#thread-unread-count').textContent!==unreadText)$('#thread-unread-count').textContent=unreadText;
   const unreadOnly=$('#only-unread'),unreadButton=$('#thread-unread');
   unreadOnly.checked=onlyUnread;
-  if(!unread.size&&!onlyUnread&&document.activeElement===unreadButton){
+  if(!unread.size&&document.activeElement===unreadButton){
     $('#thread-search').focus({preventScroll:true});
   }
-  unreadButton.hidden=unread.size===0&&!onlyUnread;
+  unreadButton.hidden=unread.size===0;
   unreadButton.setAttribute('aria-pressed',String(onlyUnread));
   unreadButton.title=onlyUnread?'Show all threads':'Show unread threads only';
   const emptyUnread=$('#thread-unread-empty');
@@ -1364,10 +1400,24 @@ function showThread(id,focused=false,ids=[id],reveal=true,origin=null){
   const card=$('.thread[data-thread="'+id+'"]');
   if(!focused&&reveal)threadSpotlight.reveal(card);
 }
-async function focusThreadCard(id){
+async function focusThreadCard(id,openReply=false){
   // Keep text focus in the card so double-clicking and copying remain native.
   await jump(id,null,true,false);
-  if(appStore.state.focusedThread===id)$(`.thread[data-thread="${id}"]`)?.focus({preventScroll:true});
+  if(appStore.state.focusedThread===id){
+    $(`.thread[data-thread="${id}"]`)?.focus({preventScroll:true});
+    if(openReply)openThreadReply(id);
+  }
+}
+function openThreadReply(id,focus=false){
+  const card=$(`#threads .thread.active[data-thread="${id}"]:not([hidden]):not(.collapsed)`);
+  if(!card)return;
+  const thread=appStore.state.threads.find(t=>t.id===id);
+  if(thread&&isThreadUnread(thread)){
+    markThreadViewed(thread);
+    filterThreads();
+  }
+  const field=discussionView.openReply(card);
+  if(focus)field.focus();
 }
 function spotlightSidebarThread(id,thread){
   if(threadSpotlight.includes(id)){showThread(id,true,threadSpotlight.ids);return;}
@@ -1406,10 +1456,6 @@ function revealSourcePassage(t,focusEditor){
   const {from,to}=resolved.range;
   if(to<=view.state.doc.length){view.dispatch({selection:{anchor:from,head:to},effects:[threadFocusEffect.of(id),EditorView.scrollIntoView(from,{y:'center'})]});if(focusEditor)view.focus();}
 
-}
-async function focusSidebarThread(id){
-  // A sidebar icon is deliberate navigation; a passage click only inspects.
-  await focusThreadCard(id);
 }
 const arrowNavigation=createFrameNavigator({schedule:requestAnimationFrame,cancel:cancelAnimationFrame,
   onRequest:thread=>{threadNavigator.invalidate();navigation.invalidate();appStore.dispatch({type:'THREAD_NAVIGATION_REQUESTED',threadId:thread.id});},
@@ -1882,12 +1928,12 @@ document.addEventListener('keydown',event=>{
   if(threadSpotlight.active&&event.key==='ArrowUp'){event.preventDefault();cancelSidebarNavigation();$('#thread-search').focus({preventScroll:true});return;}
   if(threadSpotlight.active&&event.key==='ArrowDown'){
     cancelSidebarNavigation();
-    const card=$(`.thread[data-thread="${appStore.state.focusedThread}"]`);
-    if(card&&!card.hidden){event.preventDefault();zenCollapsed=false;collapsedThreads.delete(appStore.state.focusedThread);rememberCollapsed();filterThreads();discussionView.openReply(card).focus();}
+    const id=appStore.state.focusedThread,card=$(`.thread[data-thread="${id}"]`);
+    if(card&&!card.hidden){event.preventDefault();zenCollapsed=false;collapsedThreads.delete(id);rememberCollapsed();filterThreads();openThreadReply(id,true);}
     return;
   }
   if(event.target.matches('.thread')&&(event.key==='Enter'||event.key===' ')){
-    event.preventDefault();guard(()=>focusThreadCard(Number(event.target.dataset.thread)))();
+    event.preventDefault();guard(()=>focusThreadCard(Number(event.target.dataset.thread),true))();
   }
 });
 document.addEventListener('click',guard(async event=>{
@@ -1914,7 +1960,7 @@ document.addEventListener('click',guard(async event=>{
   const selection=window.getSelection();
   const selecting=event.detail>1||!!(selection?.toString()&&card?.contains(selection.anchorNode));
   if(card&&!action){
-    if(!selecting&&!event.defaultPrevented&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey&&!event.target.closest('button,a,input,textarea,select,label,summary,[contenteditable],[role=button]'))await focusThreadCard(Number(card.dataset.thread));
+    if(!selecting&&!event.defaultPrevented&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey&&!event.target.closest('button,a,input,textarea,select,label,summary,[contenteditable],[role=button]'))await focusThreadCard(Number(card.dataset.thread),true);
     return;
   }
   if(!action)return;
@@ -1931,14 +1977,14 @@ document.addEventListener('click',guard(async event=>{
     }else{collapsedThreads.add(id);rememberCollapsed();}
     filterThreads();return;
   }
-  if(action.dataset.action==='expand-thread'){await focusSidebarThread(id);return;}
+  if(action.dataset.action==='expand-thread'){await focusThreadCard(id,true);return;}
   if(action.dataset.action==='open-reply'){
-    if(appStore.state.focusedThread!==id){
+    const {focusedThread,onlyUnread}=appStore.state;
+    if(focusedThread!==id||(onlyUnread&&!threadSpotlight.active)){
       if(entry()?.kind==='original'&&entry().threadId!==id)await focusThreadCard(id);
-      else showThread(id,threadSpotlight.active||appStore.state.onlyUnread,threadSpotlight.includes(id)?threadSpotlight.ids:[id],false);
+      else showThread(id,threadSpotlight.active||onlyUnread,threadSpotlight.includes(id)?threadSpotlight.ids:[id],false);
     }
-    const current=$(`#threads .thread.active[data-thread="${id}"]:not([hidden]):not(.collapsed)`);
-    if(current)discussionView.openReply(current).focus();
+    openThreadReply(id,true);
     return;
   }
   if(action.dataset.action==='original'||action.dataset.action==='message-original'){await openOriginal(id,action.dataset.message);spotlightSidebarThread(id,t);return;}
@@ -1952,7 +1998,7 @@ document.addEventListener('click',guard(async event=>{
       $('#attachment-dialog').addEventListener('close',()=>{URL.revokeObjectURL(url);$('#attachment-image').removeAttribute('src');},{once:true});$('#attachment-dialog').showModal();
     }else{const link=document.createElement('a');link.href=url;link.download=item.name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}return;
   }
-  if(action.dataset.action==='jump'){await focusThreadCard(id);return;}
+  if(action.dataset.action==='jump'){await focusThreadCard(id,action.tagName==='BLOCKQUOTE');return;}
   if(action.dataset.action==='resolve'){
     if(appStore.state.focusedThread===id&&(event.isTrusted||document.activeElement===action)){
       action.closest('.thread').focus({preventScroll:true});

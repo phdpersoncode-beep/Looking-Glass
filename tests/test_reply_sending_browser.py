@@ -111,9 +111,15 @@ def test_reply_mounts_only_on_request_and_can_finish_while_detached(workspace_pa
     expect(first_card).to_have_class('thread active')
     expect(form).to_have_count(0)
 
+    ws.reply(first, 'New activity in the active thread', 'Agent')
+    dot = first_card.get_by_role('img', name='Unviewed update')
+    expect(dot).to_be_visible(timeout=8000)
+    expect(page.locator('#thread-unread')).to_have_text('2 unread')
     first_card.get_by_role('button', name=f'Reply to thread {first}').press('Enter')
     field = first_card.get_by_role('textbox', name=f'Reply to thread {first}')
     expect(field).to_be_focused()
+    expect(dot).to_have_count(0)
+    expect(page.locator('#thread-unread')).to_have_text('1 unread')
     field.fill('Send this')
     form.locator('.attach-files').set_input_files({'name': 'notes.txt', 'mimeType': 'text/plain', 'buffer': b'Notes'})
     pending = []
@@ -124,13 +130,15 @@ def test_reply_mounts_only_on_request_and_can_finish_while_detached(workspace_pa
     field.fill('Keep the next reply')
     first_card.get_by_role('button', name=f'Collapse thread {first}').click()
     expect(form).to_have_count(0)
-    second_field = start_reply(page, second_card)
+    second_card.get_by_text('Second comment').click()
+    second_field = second_card.get_by_role('textbox', name=f'Reply to thread {second}')
     second_field.fill('Separate draft')
     expect(form).to_have_count(1)
     pending.pop().continue_()
-    expect(first_card.locator('.message').last).to_contain_text('Send this')
+    expect(page.locator(f'.thread[data-thread="{first}"] .message').last).to_contain_text('Send this')
     expect(second_field).to_be_focused()
     expect(second_field).to_have_value('Separate draft')
+    page.get_by_role('button', name='All discussions').click()
     first_card.get_by_role('button', name=f'Expand thread {first}').click()
     expect(form).to_have_count(1)
     expect(field).to_have_value('Keep the next reply')
@@ -141,7 +149,8 @@ def test_reply_mounts_only_on_request_and_can_finish_while_detached(workspace_pa
 
 
 @pytest.mark.parametrize('workspace_page', ['chromium', 'firefox'], indirect=True)
-def test_reply_to_unread_thread_stays_visible_after_marking_it_read(workspace_page):
+@pytest.mark.parametrize('open_with', ['card', 'reply in zen'])
+def test_reply_to_unread_thread_stays_visible_after_marking_it_read(workspace_page, open_with):
     root, page, url, ws = workspace_page
     (root / 'note.txt').write_text('Passage.')
     identifier = ws.create_thread('note.txt', 0, 7, 'Review', 'Tester', ws.read('note.txt')['version'])['id']
@@ -149,7 +158,18 @@ def test_reply_to_unread_thread_stays_visible_after_marking_it_read(workspace_pa
     open_file(page, 'note.txt')
     page.locator('#only-unread').check()
     card = page.get_by_role('article', name=f'Thread {identifier}', exact=True)
-    field = start_reply(page, card)
-    expect(field).to_be_focused()
+    expect(page.locator('.reply-form')).to_have_count(0)
+    expect(page.locator('#thread-unread')).to_have_text('1 unread')
+    field = card.get_by_role('textbox', name=f'Reply to thread {identifier}')
+    if open_with == 'card':
+        card.get_by_text('Review', exact=True).click()
+        expect(card).to_be_focused()
+    else:
+        page.locator('#zen-toggle').click()
+        expect(card).to_have_class('thread active')
+        card.get_by_role('button', name=f'Reply to thread {identifier}').press('Enter')
+        expect(field).to_be_focused()
+    expect(field).to_be_visible()
     expect(card).to_have_class('thread active')
-    expect(page.locator('#thread-unread-count')).to_have_text('0 unread')
+    expect(card.get_by_role('img', name='Unviewed update')).to_have_count(0)
+    expect(page.locator('#thread-unread')).to_be_hidden()
