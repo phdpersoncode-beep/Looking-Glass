@@ -25,8 +25,10 @@ class Revisions:
         return Path(p.stdout.decode().strip()) if p.returncode == 0 else None
 
     def status(self):
+        from . import git_sync
         if not self.root():
-            return dict(repository=False, files=[])
+            return dict(repository=False, files=[], identity=git_sync.get_identity(self.ws.root),
+                        sync=git_sync.status(self.ws.root))
         p = self.git('status', '--porcelain=v1', '-z', '--untracked-files=all', '--', '.')
         parts = p.stdout.decode('utf-8', errors='replace').split('\0')
         prefix = self.ws.root.relative_to(self.root()).as_posix()
@@ -45,7 +47,8 @@ class Revisions:
             name = name[len(prefix):]
             if not any(x in name.split('/') for x in ('.looking-glass', '.git', '.venv', 'node_modules')):
                 files.append(dict(path=name, status=code))
-        return dict(repository=True, files=files)
+        return dict(repository=True, files=files, identity=git_sync.get_identity(self.ws.root),
+                    sync=git_sync.status(self.ws.root))
 
     def explorer_status(self, paths):
         """Decorate discovered paths without changing Git's index or ignore rules."""
@@ -82,10 +85,24 @@ class Revisions:
                 parent=parent.rpartition('/')[0]
         return result
 
-    def init(self):
+    def identity(self):
+        from . import git_sync
+        return git_sync.get_identity(self.ws.root)
+
+    def set_identity(self, name, email):
+        from . import git_sync
+        return git_sync.set_identity(self.ws.root, name, email)
+
+    def init(self, name=None, email=None, enable_sync=False):
+        from . import git_sync
         if self.root():
             raise Problem('This directory already belongs to a Git repository.')
         self.git('init')
+        git_sync.ensure_private_gitignore(self.ws.root)
+        if name or email:
+            git_sync.set_identity(self.ws.root, name or '', email or '')
+        if enable_sync:
+            git_sync.enable(self.ws.root, live_workspace=self.ws)
         return self.status()
 
     def history(self, branches=None, limit=100, offset=0, tips=None):
@@ -216,33 +233,53 @@ class Revisions:
             pieces.append(patch)
         return '\n'.join(pieces)
 
-    def checkpoint(self, paths, message):
+    def checkpoint(self, paths, message, include_state=False):
+        from . import git_sync
         if not isinstance(message,str) or not message.strip() or len(message)>500:
             raise Problem('Give the checkpoint a name of 1–500 characters.')
         with self.ws.lock:
-            if not self.root():
+            repo_root = self.root()
+            if not repo_root:
                 raise Problem('Initialize Git explicitly first.')
-            paths = self.validate_paths(paths)
-            if self.git('diff','--cached','--name-only','--',*paths).stdout:
+            if include_state:
+                if paths is None:
+                    paths = []
+                elif not isinstance(paths, list) or any(not isinstance(p, str) for p in paths):
+                    raise Problem('Select valid files from the current change list.')
+                paths = self.validate_paths(paths) if paths else []
+            else:
+                paths = self.validate_paths(paths)
+            state_paths = [git_sync.GITIGNORE_REL, git_sync.SNAPSHOT_REL] if include_state else []
+            commit_paths = list(dict.fromkeys([*paths, *state_paths]))
+            if self.git('diff','--cached','--name-only','--',*commit_paths).stdout:
                 raise Problem('Selected files already contain staged changes. Commit or unstage them in your terminal first; Looking Glass will preserve them.')
             for state in ('MERGE_HEAD','CHERRY_PICK_HEAD','REVERT_HEAD'):
                 if self.git('rev-parse','--verify',state,check=False).returncode == 0:
                     raise Problem('Finish the in-progress Git operation in your terminal first.')
+            if include_state:
+                git_sync.ensure_sync_gitignore(self.ws.root, repo_root)
+                git_sync.export_snapshot(self.ws.root, force=False)
             old = self.git('rev-parse','--verify','HEAD',check=False)
             parent = old.stdout.decode().strip() if old.returncode == 0 else None
             with tempfile.TemporaryDirectory() as temporary:
                 env = {**os.environ, 'GIT_INDEX_FILE': str(Path(temporary)/'index')}
                 self.git('read-tree', parent if parent else '--empty', env=env)
-                self.git('add','--',*paths,env=env)
+                self.git('add','--',*commit_paths,env=env)
                 tree = self.git('write-tree',env=env).stdout.decode().strip()
                 if parent and tree == self.git('rev-parse','HEAD^{tree}').stdout.decode().strip():
                     raise Problem('The selected files have no changes to checkpoint.')
                 args = ['commit-tree',tree]
                 if parent:
                     args += ['-p',parent]
-                commit = self.git(*args,'-m',message.strip(),env=env).stdout.decode().strip()
+                committed = self.git(*args,'-m',message.strip(),env=env,check=False)
+                if committed.returncode != 0:
+                    detail = committed.stderr.decode('utf-8', errors='replace').strip()
+                    if 'Author identity unknown' in detail or 'Committer identity unknown' in detail or 'unable to auto-detect' in detail:
+                        raise Problem('Configure your Git name and email in Changes & checkpoints before creating a checkpoint.')
+                    raise Problem(detail or 'Git checkpoint failed.')
+                commit = committed.stdout.decode().strip()
                 self.git('update-ref','-m','Looking Glass checkpoint','HEAD',commit,parent or '0'*40)
                 # Reset only selected index entries to the new commit. Unrelated
                 # entries retain their previous staged content.
-                self.git('reset','-q',commit,'--',*paths)
-            return dict(commit=commit, message=message.strip(), paths=paths)
+                self.git('reset','-q',commit,'--',*commit_paths)
+            return dict(commit=commit, message=message.strip(), paths=commit_paths, included_state=bool(include_state))

@@ -236,13 +236,14 @@ def create_app(root):
         items=ws.threads(None if all_files else path,reconcile=False,review=review) if all_files or path else []
         items.sort(key=lambda t:(t['path'],t['start'],t['id']))
         index=ws.thread_index(review)
-        tag=hashlib.sha256(json.dumps([items,index],ensure_ascii=False).encode()).hexdigest()
+        tag=hashlib.sha256(json.dumps([items,index,ws.state_generation],ensure_ascii=False).encode()).hexdigest()
         if request.if_none_match.contains(tag):
-            return Response(status=304,headers={'ETag':'"'+tag+'"'})
+            return Response(status=304,headers={'ETag':'"'+tag+'"','X-Looking-Glass-State-Generation':str(ws.state_generation)})
         for thread in items:
             thread['activity'] = thread_activity(thread)
         response=jsonify(threads=items,index=index,html=render_template('threads.html',threads=items,all_files=all_files,active=None))
         response.set_etag(tag)
+        response.headers['X-Looking-Glass-State-Generation'] = str(ws.state_generation)
         return response
 
     @app.get('/api/thread-search-index')
@@ -633,7 +634,72 @@ def create_app(root):
 
     @app.post('/api/git/init')
     def git_init():
-        return jsonify(git.init())
+        data = request.get_json(silent=True)
+        if data is None:
+            data = {}
+        elif not isinstance(data, dict):
+            raise Problem('Send a JSON object.')
+        return jsonify(git.init(
+            name=data.get('name'),
+            email=data.get('email'),
+            enable_sync=data.get('enable_sync') is True,
+        ))
+
+    @app.post('/api/git/identity')
+    def git_identity():
+        data = body()
+        return jsonify(git.set_identity(data.get('name'), data.get('email')))
+
+    @app.get('/api/git/sync')
+    def git_sync_status():
+        from . import git_sync
+        return jsonify(git_sync.status(ws.root))
+
+    @app.post('/api/git/sync/enable')
+    def git_sync_enable():
+        from . import git_sync
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            raise Problem('Send a JSON object.')
+        return jsonify(git_sync.enable(
+            ws.root,
+            init_git=data.get('init_git') is True,
+            name=data.get('name'),
+            email=data.get('email'),
+            live_workspace=ws,
+        ))
+
+    @app.post('/api/git/sync/disable')
+    def git_sync_disable():
+        from . import git_sync
+        return jsonify(git_sync.disable(ws.root))
+
+    @app.post('/api/git/sync/export')
+    def git_sync_export():
+        from . import git_sync
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            raise Problem('Send a JSON object.')
+        return jsonify(git_sync.export_snapshot(ws.root, force=data.get('force') is True))
+
+    @app.post('/api/git/sync/restore')
+    def git_sync_restore():
+        from . import git_sync
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            raise Problem('Send a JSON object.')
+        return jsonify(git_sync.restore_snapshot(ws.root, force=data.get('force') is True, live_workspace=ws))
+
+    @app.post('/api/git/sync')
+    def git_sync_run():
+        from . import git_sync
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            raise Problem('Send a JSON object.')
+        prefer = data.get('prefer')
+        if prefer not in (None, 'local', 'snapshot'):
+            raise Problem('Choose prefer=local or prefer=snapshot.')
+        return jsonify(git_sync.sync(ws.root, prefer=prefer, live_workspace=ws))
 
     @app.post('/api/git/diff')
     def git_diff():
@@ -642,6 +708,7 @@ def create_app(root):
     @app.post('/api/git/checkpoint')
     def checkpoint():
         data = body()
-        return jsonify(git.checkpoint(data.get('paths'),data.get('message'))),201
+        return jsonify(git.checkpoint(data.get('paths'), data.get('message'),
+                                      include_state=data.get('include_state') is True)), 201
 
     return app

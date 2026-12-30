@@ -92,6 +92,39 @@ def build_parser():
     command(database_ops, 'check', 'Check SQLite integrity, schema, foreign keys, and attachment availability; return JSON.',
             'looking-glass database check')
 
+    git_cmd = command(sub, 'git', 'Enable and manage Git version control and automated state sync.',
+                      'looking-glass git enable',
+                      'Track Looking Glass state in .looking-glass/state.sql with a self-contained .looking-glass/.gitignore '
+                      'and repo-local Git hooks (pre-commit, post-merge, post-checkout). Restores coordinate live reloads with a running server.')
+    git_cmd.add_argument('--root', type=Path, help='Project root; defaults to the nearest project ancestor or current directory.')
+    git_ops = git_cmd.add_subparsers(dest='operation', required=True)
+    git_enable = command(git_ops, 'enable', 'Enable Git state sync (.gitignore rules, .looking-glass/state.sql, and Git hooks).',
+                         'looking-glass git enable --init')
+    git_enable.add_argument('--init', action='store_true', help='Run git init first if the directory is not in a Git repository.')
+    git_enable.add_argument('--name', help='Configure repository-local Git user.name.')
+    git_enable.add_argument('--email', help='Configure repository-local Git user.email.')
+    command(git_ops, 'disable', 'Disable Git state sync hooks and restore private-only .looking-glass/.gitignore.',
+            'looking-glass git disable')
+    command(git_ops, 'status', 'Show Git repository, identity, hook, and state sync status as JSON.',
+            'looking-glass git status')
+    git_sync_op = command(git_ops, 'sync', 'Synchronize local SQLite state and .looking-glass/state.sql (live-reloads a running server).',
+                          'looking-glass git sync')
+    prefer_group = git_sync_op.add_mutually_exclusive_group()
+    prefer_group.add_argument('--prefer-local', action='store_true', help='Resolve divergence by exporting local SQLite state.')
+    prefer_group.add_argument('--prefer-snapshot', action='store_true', help='Resolve divergence by backing up local state and loading .looking-glass/state.sql.')
+    git_sync_op.add_argument('--url', help='Override the registered HTTP loopback server address for live reload.')
+    git_export = command(git_ops, 'export', 'Export local SQLite state to .looking-glass/state.sql.',
+                         'looking-glass git export')
+    git_export.add_argument('--force', action='store_true', help='Overwrite an externally modified .looking-glass/state.sql.')
+    git_restore = command(git_ops, 'restore', 'Restore .looking-glass/state.sql into SQLite (live-reloads a running server).',
+                          'looking-glass git restore')
+    git_restore.add_argument('--force', action='store_true', help='Back up and replace unsynced local SQLite changes.')
+    git_restore.add_argument('--url', help='Override the registered HTTP loopback server address for live reload.')
+    git_hook = command(git_ops, 'hook', 'Run a Looking Glass managed Git hook.',
+                       'looking-glass git hook pre-commit')
+    git_hook.add_argument('hook_name', choices=('pre-commit', 'post-merge', 'post-checkout'))
+    git_hook.add_argument('hook_args', nargs='*')
+
     projects = command(sub, 'projects', 'Discover known local projects and inspect their files.',
                        'looking-glass projects list')
     project_ops = projects.add_subparsers(dest='operation', required=True)
@@ -294,6 +327,41 @@ def main(argv=None):
                 result = database.check(root)
             print(json.dumps(result, indent=2, ensure_ascii=False))
             return
+        if args.command == 'git':
+            from . import git_sync
+            if hasattr(sys.stdout, 'reconfigure'):
+                sys.stdout.reconfigure(encoding='utf-8', errors='strict', newline='\n')
+            if args.operation == 'hook':
+                for message in git_sync.run_hook(args.hook_name, args.hook_args):
+                    print(message, file=sys.stderr)
+                return
+            if args.root is not None:
+                root = args.root.expanduser().resolve()
+            else:
+                try:
+                    root = project_root(None)
+                except ValueError:
+                    cwd = Path.cwd().resolve()
+                    if args.operation in ('enable', 'status') or git_sync.git_root(cwd) is not None:
+                        root = cwd
+                    else:
+                        raise
+            if args.operation == 'enable':
+                result = git_sync.enable(root, init_git=args.init, name=args.name, email=args.email)
+            elif args.operation == 'disable':
+                result = git_sync.disable(root)
+            elif args.operation == 'status':
+                result = git_sync.status(root)
+                result['identity'] = git_sync.get_identity(root)
+            elif args.operation == 'sync':
+                prefer = 'local' if args.prefer_local else 'snapshot' if args.prefer_snapshot else None
+                result = git_sync.sync(root, prefer=prefer, server_url=args.url)
+            elif args.operation == 'export':
+                result = git_sync.export_snapshot(root, force=args.force)
+            else:
+                result = git_sync.restore_snapshot(root, force=args.force, server_url=args.url)
+            print(json.dumps(result, indent=2, ensure_ascii=False))
+            return
         root = project_root(args.directory if args.command == 'projects' else args.root)
         url = project_url(root, args.url)
         check_project(root, url)
@@ -422,9 +490,15 @@ def main(argv=None):
     except HTTPError as e:
         print(e.read().decode(), file=sys.stderr)
         raise SystemExit(1)
-    except (URLError, OSError, ValueError, sqlite3.Error) as e:
-        print(f'Cannot access local project: {e}', file=sys.stderr)
-        raise SystemExit(1)
+    except Exception as e:
+        from .workspace import Problem
+        if isinstance(e, Problem):
+            print(str(e), file=sys.stderr)
+            raise SystemExit(1)
+        if isinstance(e, (URLError, OSError, ValueError, sqlite3.Error)):
+            print(f'Cannot access local project: {e}', file=sys.stderr)
+            raise SystemExit(1)
+        raise
 
 
 if __name__ == '__main__':
