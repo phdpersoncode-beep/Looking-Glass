@@ -479,37 +479,42 @@ Append `--help` to any command for options and an example.
 
 ## Sync project state through Git
 
-The CLI can export discussions, review drafts and edit history, original review
-context, managed images, and PDF bookmarks as deterministic UTF-8 SQL. These
-commands work without a running server:
+Enable Git version control for Looking Glass discussions, review drafts/history,
+original review context, managed images, PDF bookmarks, and Kanban tasks in one
+step—either from **Changes & checkpoints** in the browser or from the terminal:
 
 ```bash
-# On the first machine, from the project directory:
-looking-glass database --root . dump -o looking-glass.sql
-git add looking-glass.sql
-git commit -m 'Sync Looking Glass state'
+# Machine 1 (once per repository):
+looking-glass git enable          # or --init to run git init first
+git add .
+git commit -m 'Initial project'   # pre-commit exports & stages .looking-glass/state.sql
 git push
 
-# On the second machine, after cloning or pulling the project files:
-looking-glass database --root . restore looking-glass.sql
-looking-glass database --root . check
-looking-glass serve .
+# Machine 2:
+git clone <repo-url>
+looking-glass serve <repo>        # automatically bootstraps state from .looking-glass/state.sql
+looking-glass git enable          # once on this clone (or click Enable hooks in Changes & checkpoints)
+# Subsequent `git pull` / `git checkout` auto-restore and live-reload the running server!
 ```
 
-Stop the server before restoring. For subsequent syncs, `restore --force
-looking-glass.sql` backs up the existing database locally before replacing it;
-the command returns its backup path as JSON. `dump` also supports stdout and
-`restore -` reads stdin. `check` returns JSON with integrity, foreign-key checks,
-table counts, and attachment warnings; failures exit nonzero.
+Looking Glass tracks only `.looking-glass/.gitignore` and `.looking-glass/state.sql`
+(keeping the project root and File Tree clean). A self-contained `.looking-glass/.gitignore`
+guarantees that API tokens, live SQLite files, backups, caches, trash, and upload bytes
+remain ignored; if an existing repository `.gitignore` blocks `.looking-glass/`, enabling
+updates that rule cleanly and verifies every private file remains ignored.
 
-Keep `.looking-glass/` ignored. Only explicitly selected SQL snapshots belong in
-Git. Dumps include private discussion text and document history, so use a
-repository with appropriate access. API tokens, local project registration,
-attachment upload bytes, and browser-local tabs/undo/layout are excluded.
-Restore preserves existing local tokens and uploads. Transfer attachment files
-separately when needed. Sync one machine's state at a time: restore replaces the
-database and does not merge independent histories. See
-[database sync](docs/DATABASE_SYNC.md) for the format, recovery, and limitations.
+Three-way sync tracking prevents silent overwrites: if both local Looking Glass state and
+`.looking-glass/state.sql` changed independently, hooks leave your local database intact
+and let you choose **Keep local state** or **Use Git snapshot** (with an automatic local
+SQLite backup) in **Changes & checkpoints** or via `looking-glass git sync --prefer-local`
+/ `--prefer-snapshot`. Run `looking-glass git disable` (or click **Disable**) anytime to
+remove the managed hooks and restore a private-only `.looking-glass/.gitignore`.
+
+Low-level offline commands (`looking-glass database dump`, `restore`, `check`) remain
+available for custom snapshot paths, piping, and backup recovery. Dumps include private
+discussion text and document history, so use a repository with appropriate access.
+Attachment upload bytes remain local under `.looking-glass/attachments/`. See
+[database sync](docs/DATABASE_SYNC.md) for hooks, live reload, recovery, and limitations.
 
 ## External edits and anchors
 
@@ -524,8 +529,8 @@ Highlights map through ordinary edits and insertions. Removed or ambiguous
 passages show **needs reattachment**. Select the correct new passage and click
 **Attach to selection**. SQLite stores discussion history under
 `<project>/.looking-glass/`; keep that directory to retain comments across restarts.
-Do not share its API token or commit this directory. Add `.looking-glass/` to
-your project's `.gitignore`; the included repository already does this.
+Do not share its API token or commit live database files. Initializing Git from Looking
+Glass automatically creates `.looking-glass/.gitignore` so private runtime files stay ignored.
 
 ## Git checkpoints
 
@@ -537,13 +542,12 @@ continue showing changes even when they match an ignore pattern.
 
 Choose **Changes & checkpoints**, select saved files, inspect their changes,
 and give the checkpoint a name. Looking Glass reuses the enclosing repository.
-When there is none, it offers an explicit **Initialize Git** button. Configure
-your Git identity in your terminal before the first checkpoint if needed:
-
-```bash
-git config user.name 'Your Name'
-git config user.email 'you@example.com'
-```
+When there is none, it offers an explicit **Initialize Git in this directory**
+flow that immediately protects `.looking-glass/`, lets you configure repository-local
+Git author identity right in the dialog if needed, and optionally enables Looking Glass
+Git sync in the same step. When Git sync is enabled, checkpoints also offer an
+**Include Looking Glass state (`.looking-glass/state.sql`)** checkbox (including
+state-only checkpoints when only discussions or tasks changed).
 
 Only selected paths are committed. Unrelated staged, unstaged and untracked work
 is preserved. Selected files with existing staged changes are rejected; handle

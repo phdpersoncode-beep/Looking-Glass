@@ -62,8 +62,10 @@
 - Drafts live in the current browser session. Tab switches retain undo history;
   a browser reload/close warns about unsaved work but does not restore drafts.
   Pending pasted files remain in the browser until sent or cancelled. Thread history
-  and sent attachments are durable in SQLite/local storage; they are not exported
-  into Git commits. Clipboard image paste uses the browser paste event; operating-system
+  is durable in SQLite and can be synced through Git via `.looking-glass/state.sql`
+  when Git sync is enabled (`looking-glass git enable` or **Changes & checkpoints**);
+  uploaded attachment bytes remain local under `.looking-glass/attachments/`.
+  Clipboard image paste uses the browser paste event; operating-system
   clipboard formats must be exposed to the browser as an image.
 - Tab pinning and author/theme preferences are local browser metadata. Close
   other tabs preserves pinned tabs. The UI is desktop-focused.
@@ -77,7 +79,10 @@
   amend, branch management, push or automatic commit exists. The read-only history
   graph includes local and already-fetched remote branches; fetching remains a terminal action.
   Checkpoints use Git plumbing; commit hooks and automatic commit signing are
-  not invoked in this milestone.
+  not invoked (checkpoints can explicitly include `.looking-glass/state.sql` when
+  Git sync is enabled). Independent concurrent database edits on separate machines
+  are not merged automatically; resolve divergence explicitly by keeping local state
+  or loading the Git snapshot (which saves a local SQLite backup first).
   Avoid concurrently changing Git's HEAD/index while creating a checkpoint.
 - The server is for trusted local use on loopback, without remote account auth
   or TLS. It runs the lightweight Werkzeug server with no debugger. Filesystem

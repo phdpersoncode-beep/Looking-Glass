@@ -1,14 +1,16 @@
 """Offline, deterministic SQL snapshots of project state (never tokens or uploads)."""
+import io
 import math
 import os
 import re
 import sqlite3
 import tempfile
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
 
 
 HEADER = '-- Looking Glass database dump v1'
+SNAPSHOT_NAME = 'state.sql'
 REQUIRED = {
     'snapshots': {'path', 'content'},
     'threads': {'id', 'path', 'start', 'end', 'quote', 'resolved', 'anchor_status', 'created_at'},
@@ -145,11 +147,27 @@ def dump(root, output):
             return result
 
 
+def snapshot_path(root):
+    return root_path(root) / '.looking-glass' / SNAPSHOT_NAME
+
+
+def dump_text(root):
+    buffer = io.StringIO()
+    result = dump(root, buffer)
+    return buffer.getvalue(), result
+
+
 def dump_file(root, path):
     root = root_path(root)
     path = Path(path).expanduser().absolute()
-    if path.resolve().is_relative_to((root / '.looking-glass').resolve()):
-        raise ValueError('Save the SQL dump outside .looking-glass so it can be tracked separately.')
+    meta_dir = root / '.looking-glass'
+    if meta_dir.is_symlink() or path.is_symlink():
+        raise ValueError('Refusing to write a SQL dump through a symlink.')
+    meta = meta_dir.resolve()
+    canonical = meta / SNAPSHOT_NAME
+    resolved = path.resolve()
+    if resolved.is_relative_to(meta) and resolved != canonical:
+        raise ValueError('Save the SQL dump at .looking-glass/state.sql or outside .looking-glass so private runtime files stay protected.')
     # Do not truncate an earlier snapshot if validation or writing fails.
     temporary = None
     try:
@@ -157,7 +175,10 @@ def dump_file(root, path):
                                          prefix='.' + path.name + '-', delete=False) as output:
             temporary = Path(output.name)
             result = dump(root, output)
+        if path.is_file() and not path.is_symlink() and path.read_bytes() == temporary.read_bytes():
+            return result
         os.replace(temporary, path)
+        temporary = None
         return result
     finally:
         if temporary is not None:
@@ -180,9 +201,9 @@ def restore_authorizer(action, first, second, database, trigger):
     return sqlite3.SQLITE_DENY
 
 
-def restore(root, sql, force=False):
-    root = root_path(root)
-    if not sql.startswith(HEADER + '\n'):
+@contextmanager
+def _validated_candidate(sql):
+    if not isinstance(sql, str) or not sql.startswith(HEADER + '\n'):
         raise ValueError('Not a supported Looking Glass SQL dump (expected v1 header).')
     with tempfile.TemporaryDirectory(prefix='looking-glass-restore-') as directory:
         with closing(sqlite3.connect(Path(directory) / 'restored.sqlite3')) as candidate:
@@ -190,25 +211,38 @@ def restore(root, sql, force=False):
             candidate.set_authorizer(restore_authorizer)
             try:
                 candidate.executescript(sql)
+            except sqlite3.Error as error:
+                raise ValueError(f'Invalid SQL dump: {error}') from error
             finally:
                 candidate.set_authorizer(None)
             if candidate.in_transaction:
                 raise ValueError('Incomplete SQL dump: transaction was not committed.')
-            result = inspect(candidate)
-            with project_lock(root):
-                destination = state_path(root)
-                backup = None
-                if destination.exists():
-                    if not force:
-                        raise ValueError('Project already has a database. Use --force to back it up and replace it.')
-                    # The backup API includes WAL contents without copying live sidecars.
-                    with tempfile.NamedTemporaryFile(prefix='state-backup-', suffix='.sqlite3',
-                                                     dir=destination.parent, delete=False) as file:
-                        backup = Path(file.name)
-                    with closing(readonly(destination)) as previous, closing(sqlite3.connect(backup)) as saved:
-                        previous.backup(saved)
-                # SQLite replaces the destination in a transaction, preserving existing
-                # connections/WAL bookkeeping rather than swapping or deleting files.
-                with closing(sqlite3.connect(destination, timeout=10)) as target:
-                    candidate.backup(target)
-                return dict(result, backup=str(backup) if backup else None)
+            yield candidate, inspect(candidate)
+
+
+def validate_sql(sql):
+    with _validated_candidate(sql) as (_, result):
+        return result
+
+
+def restore(root, sql, force=False, *, acquire_lock=True):
+    root = root_path(root)
+    with _validated_candidate(sql) as (candidate, result):
+        with (project_lock(root) if acquire_lock else nullcontext()):
+            destination = state_path(root)
+            destination.parent.mkdir(mode=0o700, exist_ok=True)
+            backup = None
+            if destination.exists():
+                if not force:
+                    raise ValueError('Project already has a database. Use --force to back it up and replace it.')
+                # The backup API includes WAL contents without copying live sidecars.
+                with tempfile.NamedTemporaryFile(prefix='state-backup-', suffix='.sqlite3',
+                                                 dir=destination.parent, delete=False) as file:
+                    backup = Path(file.name)
+                with closing(readonly(destination)) as previous, closing(sqlite3.connect(backup)) as saved:
+                    previous.backup(saved)
+            # SQLite replaces the destination in a transaction, preserving existing
+            # connections/WAL bookkeeping rather than swapping or deleting files.
+            with closing(sqlite3.connect(destination, timeout=10)) as target:
+                candidate.backup(target)
+            return dict(result, backup=str(backup) if backup else None)

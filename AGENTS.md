@@ -12,7 +12,7 @@ Persistent, passage-anchored discussions are the priority. Feedback, attachments
 - Agents run separately through the local CLI (command-line interface) and API (application programming interface). Review edits use that interface rather than writing originals. Comments never automatically replace text; built-in model calls/orchestration remain outside current scope.
 - Preserve drafts, undo history, selections, and per-tab state through navigation/mode changes. Reload clean external changes; preserve dirty work, offer comparison, and reject stale saves/approvals.
 - Anchor conservatively. Deleted or ambiguous passages require reattachment; immutable reviewed context stays readable. Never silently attach feedback to unrelated text.
-- SQLite stores discussions, review drafts, and metadata in `<workspace>/.looking-glass/`. Preserve existing data across upgrades; never commit live databases, attachment files, or tokens. Explicit SQL snapshots outside that directory can be shared through Git; see `docs/DATABASE_SYNC.md`.
+- SQLite stores discussions, review drafts, and metadata in `<workspace>/.looking-glass/`. Preserve existing data across upgrades; never commit live databases, attachment files, or tokens. Managed Git sync tracks only `.looking-glass/state.sql` and `.looking-glass/.gitignore` (or explicit external SQL dumps); see `docs/DATABASE_SYNC.md`.
 - Saving and approval never commit. Git checkpoints are explicit, include only selected files, and preserve unrelated staged, unstaged, and untracked work.
 - Serve on loopback. Sandbox interactive HTML reports away from application state/tokens; sanitize discussion rendering. Never execute project code on the server. Bundle application dependencies locally, without a CDN (content delivery network).
 
@@ -81,7 +81,7 @@ With the server running, read thread/context before acting. Use `--body-file`/`-
 
 Keep this map and commands current when structure/workflows change.
 
-- `looking_glass/app.py`: routes/security; `workspace.py`: files/discussions; `anchors.py`: mapping; `reviews.py`: drafts/provenance/approval; `origins.py`: immutable context; `revisions.py`: Git checkpoints/history.
+- `looking_glass/app.py`: routes/security; `workspace.py`: files/discussions; `anchors.py`: mapping; `reviews.py`: drafts/provenance/approval; `origins.py`: immutable context; `revisions.py`: Git checkpoints/history; `git_sync.py`: `.looking-glass/state.sql` Git sync, ignore hygiene, and managed hooks; `frontend/git-dialog.mjs`: Changes, checkpoints & Git sync dialog.
 - `looking_glass/tasks.py`: shared Kanban cards, milestones, nested checklist hierarchy, ordering, and revision checks; `frontend/task-outline.mjs`: editable sidebar/checklist rows; `docs/TASKS.md`: UI/CLI/API contracts.
 - `looking_glass/pdfs.py`: read-only PDF metadata, database bookmarks, and version-bound passage anchors.
 - `looking_glass/cli.py`, `projects.py`, `instructions.py`: agent interface/discovery/guidance; `database.py`: offline SQL dump/restore/check and CLI server maintenance leases; `attachments.py`: uploads.

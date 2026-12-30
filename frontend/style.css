@@ -744,3 +744,24 @@ body.tasks-view .task-sidebar:not([hidden]){display:flex}
 .breadcrumb-picker [role=option][aria-current=page]{font-weight:650}
 .breadcrumb-picker [role=option][aria-selected=true]{background:var(--highlight)}
 .breadcrumb-picker [role=status]{flex:none;color:var(--muted);font-size:11px;margin:0;padding:3px 6px}
+
+.git-section{margin:0 0 14px;padding:12px 14px;border:1px solid var(--border);border-radius:7px;background:var(--panel)}
+.git-section[data-tone=conflict]{background:#d6a44a18;border-color:#c0834066}
+.git-section p{margin:6px 0 0}
+.git-section-title,.git-section-head{font-size:12px;font-weight:600;margin:0}
+.git-sync-header{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.git-sync-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.git-sync-badge{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:500;border:1px solid var(--border);background:var(--paper);color:var(--muted)}
+.git-sync-badge[data-tone=ok]{color:var(--review-human);border-color:color-mix(in srgb,var(--review-human) 45%,var(--border))}
+.git-sync-badge[data-tone=info]{color:var(--purple);border-color:color-mix(in srgb,var(--purple) 45%,var(--border))}
+.git-sync-badge[data-tone=warn],.git-sync-badge[data-tone=conflict]{color:#b86b24;border-color:#c0834080}
+:root[data-theme=dark] .git-sync-badge[data-tone=warn],:root[data-theme=dark] .git-sync-badge[data-tone=conflict]{color:#e6a866}
+.git-identity-fields{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:8px 0}
+.git-identity-fields label{margin:0;display:flex;flex-direction:column;gap:4px}
+.git-identity-fields input{width:100%;padding:6px 8px;font-size:12px}
+.git-inline-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.git-state-option{display:flex!important;align-items:center;gap:8px;margin:10px 0 12px!important;color:var(--text)!important;font-size:12px!important;cursor:pointer}
+.git-state-option input{width:auto;accent-color:var(--purple);margin:0}
+.git-state-option code{font:11px var(--mono)}
+#git-error:empty,#git-diff:empty{display:none}
+@media(max-width:640px){.git-identity-fields{grid-template-columns:1fr}}

@@ -47,7 +47,10 @@ class Workspace:
             raise Problem('Choose a directory.')
         self.lock = threading.RLock()
         self._fingerprints = {}
+        self.state_generation = 0
         self.meta = self.root / '.looking-glass'
+        if self.meta.is_symlink():
+            raise Problem('.looking-glass must not be a symlink.', 403)
         self.meta.mkdir(mode=0o700, exist_ok=True)
         token_file = self.meta / 'token'
         if not token_file.exists():
@@ -59,6 +62,13 @@ class Workspace:
                 pass
         self.token = token_file.read_text().strip()
         self.db = self.meta / 'state.sqlite3'
+        from .git_sync import bootstrap_from_snapshot, record_synced_database
+        bootstrapped = bootstrap_from_snapshot(self.root)
+        self._init_stores()
+        if bootstrapped:
+            record_synced_database(self.root)
+
+    def _init_stores(self):
         from .discussion_store import DiscussionStore
         from .discussion_reconciliation import DiscussionReconciler
         from .discussion_queries import DiscussionQueries
@@ -78,6 +88,19 @@ class Workspace:
         self.pdfs = PDFs(self)
         from .tasks import Tasks
         self.tasks = Tasks(self)
+
+    def restore_sql(self, sql, force=True):
+        """Replace live SQLite state under the workspace lock without stopping the server."""
+        from . import database
+        with self.lock:
+            try:
+                result = database.restore(self.root, sql, force=force, acquire_lock=False)
+            except ValueError as error:
+                raise Problem(str(error), 400) from error
+            self._init_stores()
+            self._fingerprints.clear()
+            self.state_generation += 1
+            return dict(result, state_generation=self.state_generation)
 
     def connection(self):
         return self.store.connection()

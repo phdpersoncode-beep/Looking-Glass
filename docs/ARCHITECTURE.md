@@ -16,7 +16,9 @@ looking_glass/
   discussion_reconciliation.py anchor reconciliation and refresh
   anchors.py     conservative anchor mapping across edits
   revisions.py   selected-file Git checkpoints with a temporary index
-  cli.py         server and agent commands
+  git_sync.py    automated .looking-glass/state.sql Git sync, ignore hygiene, and managed hooks
+  database.py    deterministic SQLite snapshot dump/restore/check and maintenance leases
+  cli.py         server, Git sync, database, task, and agent commands
   projects.py    user-level project registry and root/address inference
   instructions.py portable browser/CLI agent instructions
   templates/     application shell and HTMX fragments
@@ -111,10 +113,17 @@ to source when its text is not visible. The parent requests a fresh selection
 before posting or reattaching, and validates the preview window/channel/origin.
 Local linked assets remain unsupported; reports should be self-contained.
 
-Git is optional until a user explicitly initializes a repository. Saving never
-commits. Checkpoints build a temporary index from HEAD, add only selected paths,
-create a commit, and advance HEAD with compare-and-swap. Selected pre-staged files
-are rejected. Unrelated staged files, unstaged files and untracked files stay intact.
+Git is optional until a user explicitly initializes a repository. Initializing Git
+from Looking Glass immediately writes `.looking-glass/.gitignore` so local tokens,
+live SQLite files, backups, caches, and uploads stay out of Git. Saving never
+commits. Checkpoints build a temporary index from HEAD, add only selected paths
+(plus `.looking-glass/state.sql` when opted in), create a commit, and advance HEAD
+with compare-and-swap. Selected pre-staged files are rejected. Unrelated staged
+files, unstaged files and untracked files stay intact. Enabling Git sync configures
+`.looking-glass/.gitignore` to track only `.looking-glass/state.sql`, installs
+non-destructive repo-local `pre-commit`, `post-merge`, and `post-checkout` hooks,
+bootstraps fresh clones automatically on first open, and coordinates live SQLite
+reloads through the running server's workspace lock (`X-Looking-Glass-State-Generation`).
 
 Verification focuses on data preservation: edits, stale saves, deleted/ambiguous
 anchors, SQLite restarts, token isolation, path traversal, selected checkpoints,

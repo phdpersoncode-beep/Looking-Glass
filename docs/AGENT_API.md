@@ -177,6 +177,16 @@ There are no built-in model calls or automatic editing passes.
 | GET | `/workspace` | Workspace root and available file paths |
 | GET | `/project` | Workspace root only, for inexpensive identity checks |
 | GET | `/agent-instructions` | Copyable instructions for this workspace and server |
+| GET | `/git` | Repository status, changed workspace files, Git identity, and Looking Glass Git sync status |
+| POST | `/git/init` | Initialize Git, protect `.looking-glass/`, optionally set local identity and enable Git sync |
+| POST | `/git/identity` | Configure repository-local Git `user.name` and `user.email` |
+| GET | `/git/sync` | Looking Glass Git sync status (`.looking-glass/state.sql`, hooks, ignore rules, 3-way state) |
+| POST | `/git/sync/enable` | Configure `.looking-glass/.gitignore`, managed hooks, and initial export/restore |
+| POST | `/git/sync/disable` | Remove managed Git hooks and restore private-only `.looking-glass/.gitignore` |
+| POST | `/git/sync/export` | Export local SQLite state to `.looking-glass/state.sql` |
+| POST | `/git/sync/restore` | Validate and restore `.looking-glass/state.sql` live without stopping the server |
+| POST | `/git/sync` | Smart 3-way sync (optional `{"prefer":"local"|"snapshot"}` to resolve divergence) |
+| POST | `/git/checkpoint` | Create a selected-file local commit (optional `include_state: true` for `.looking-glass/state.sql`) |
 | GET | `/git/history?limit=100` | Paged branch graph metadata and commit messages |
 | GET | `/git/baseline?path=welcome.md` | Last committed text for editor gutter markers |
 
