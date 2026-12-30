@@ -41,6 +41,7 @@ import {createThreadPreviews,threadMarkPositions} from './thread-previews.mjs';
 import {createThreadSearchView} from './thread-search-view.mjs';
 import {mountMarkdownContents} from './markdown-contents.mjs';
 import {createFileHistory,mountFileHistory} from './file-history.mjs';
+import {createGitDialog} from './git-dialog.mjs';
 import {documentSearch,documentSearchShortcut} from './document-search.mjs';
 import {basicSetup} from 'codemirror';
 import {EditorState, StateEffect, StateField, Compartment, Text, RangeSet, Transaction} from '@codemirror/state';
@@ -1214,10 +1215,48 @@ window.addEventListener('storage',event=>{
   }else return;
   filterThreads();
 });
+let stateGeneration=null,stateReloading=false;
+async function handleLiveStateReload(nextGen,{notifyUser=true}={}){
+  if(Number.isInteger(nextGen)&&(stateGeneration===null||nextGen>stateGeneration))stateGeneration=nextGen;
+  if(stateReloading)return;
+  stateReloading=true;
+  try{
+    discussionCache.clear();lastThreadHTML='';lastThreadKey='';indexTime=0;
+    const active=entry();
+    if(active?.kind==='tasks'){await cleanup.forceRefresh?.();}
+    else if(active?.workMode==='review'){
+      const sync=reviewSync(active);
+      if(sync.hasPending()){await pollReview(active);}
+      else{
+        try{
+          const latest=await api('reviews/'+active.review.id);
+          if(latest){sync.adopt(latest);active.review=latest;active.reviewSegments=latest.segments;active.content=latest.content;active.dirty=false;active.state=null;view?.destroy();view=null;cleanup();cleanup=()=>{};mountDocument(active);}
+        }catch(error){
+          if(error.status===404){active.workMode='edit';active.review=null;active.reviewSegments=null;const disk=await api('file?'+new URLSearchParams({path:active.path}));active.content=disk.content;active.diskContent=disk.content;active.version=disk.version;active.dirty=false;active.state=null;view?.destroy();view=null;cleanup();cleanup=()=>{};mountDocument(active);}
+        }
+      }
+    }else if(active&&!active.kind&&ext(active.path)==='pdf'){
+      const latest=await api('pdf?'+new URLSearchParams({path:active.path}));
+      if(latest){Object.assign(active,latest);closeComment();cleanup();cleanup=()=>{};clearSurface();await mountPDFDocument(active);}
+    }
+    await refreshBaseline();
+    await refreshThreads();
+    window.htmx.trigger('#file-tree','refresh');
+    if(notifyUser)notify('Reloaded Looking Glass state from Git snapshot');
+  }finally{stateReloading=false;}
+}
 async function readDiscussions(path,scope,review){
   const key=scope+':'+(path||'')+':'+(review||''),cached=discussionCache.get(key);
   const response=await fetch('/api/discussions?'+new URLSearchParams({path:path||'',scope,...(review?{review}: {})}),{headers:{'X-Looking-Glass-Token':token,...(cached?{'If-None-Match':cached.etag}:{})}});
   if(!response.ok&&response.status!==304)throw new Error((await response.json()).error);
+  const genHeader=response.headers.get('X-Looking-Glass-State-Generation');
+  if(genHeader!==null){
+    const nextGen=Number(genHeader);
+    if(Number.isInteger(nextGen)){
+      if(stateGeneration===null)stateGeneration=nextGen;
+      else if(nextGen>stateGeneration){stateGeneration=nextGen;queueMicrotask(()=>guard(handleLiveStateReload)(nextGen));}
+    }
+  }
   const data=response.status===304?cached.data:await response.json();
   if(response.status!==304){discussionCache.set(key,{data,etag:response.headers.get('ETag')});if(discussionCache.size>8)discussionCache.delete(discussionCache.keys().next().value);}
   return {data,key};
@@ -1732,14 +1771,13 @@ async function poll(){
   }catch(e){notify(e.message,true);}finally{polling=false;}
 }
 
-async function showGit(){
-  const status=await api('git');const host=$('#git-files');host.replaceChildren();$('#git-diff').textContent='';
-  if(!status.repository){const p=document.createElement('p');p.textContent='This workspace has no Git repository.';const init=document.createElement('button');init.textContent='Initialize Git in this directory';init.onclick=guard(async()=>{await api('git/init','POST',{});await showGit();});host.append(p,init);}
-  else if(!status.files.length)host.textContent='No changes on disk.';
-  else status.files.forEach(f=>{const label=document.createElement('label');label.className='git-file';const check=document.createElement('input');check.type='checkbox';check.value=f.path;const text=document.createElement('span');text.textContent=f.status+'  '+f.path;label.append(check,text);host.append(label);});
-  $('#checkpoint').disabled=!status.repository;$('#inspect-diff').disabled=!status.files.length;if(!$('#git-dialog').open)$('#git-dialog').showModal();
-}
-function selectedGit(){return $$('#git-files input:checked').map(c=>c.value);}
+const gitDialog=createGitDialog($('#git-dialog'),{
+  api,
+  isDirty:path=>!!tabs.get(path)?.dirty,
+  onBaselineRefresh:refreshBaseline,
+  onStateReload:handleLiveStateReload,
+  notify,
+});
 
 let fileTreeETag=null;
 document.addEventListener('htmx:configRequest',event=>{
@@ -2302,8 +2340,7 @@ $('#accept-merge').onclick=guard(async()=>{const e=entry();if(pending?.mergePath
 $('#tasks-open').onclick=guard(()=>openFile(TASKS));
 $('#task-document-return').onclick=guard(()=>openFile(TASKS));
 $('#history-open').onclick=guard(()=>openFile(HISTORY));
-$('#git-open').onclick=guard(showGit);$('#inspect-diff').onclick=guard(async()=>{const result=await api('git/diff','POST',{paths:selectedGit()});$('#git-diff').textContent=result.diff;});
-$('#checkpoint').onclick=guard(async()=>{const paths=selectedGit();if(paths.some(p=>tabs.get(p)?.dirty))throw new Error('Save your edits in the selected files before checkpointing.');const result=await api('git/checkpoint','POST',{paths,message:$('#checkpoint-name').value});await refreshBaseline();$('#git-dialog').close();notify('Checkpoint '+result.commit.slice(0,8)+' created');});
+$('#git-open').onclick=guard(()=>gitDialog.open());
 // Dialog errors stay inside the dialog, next to the path the user typed.
 const dialogGuard=(error,fn)=>(...args)=>Promise.resolve().then(()=>{$(error).textContent='';return fn(...args);}).catch(e=>{$(error).textContent=e.message;});
 $('#file-open').onclick=()=>{$('#file-error').textContent='';$('#file-dialog').showModal();$('#file-path').select();};

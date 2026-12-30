@@ -378,12 +378,12 @@ function mountTasks(host, state, api, options = {}) {
     }
   }
   // Unchanged polls do not touch the DOM or read card payloads.
-  function refresh(duringDrag = false) {
-    if (disposed || refreshing || (dragSource && !duringDrag)) return refreshing;
+  function refresh(duringDrag = false, force = false) {
+    if (disposed || (!force && refreshing) || (dragSource && !duringDrag)) return refreshing;
     refreshing = (async () => {
       try {
-        const next = await api("tasks" + (lanes.children.length ? "?revision=" + board.revision : ""));
-        if (!disposed && (!dragSource || duringDrag) && next && (next.revision > board.revision || !lanes.children.length)) {
+        const next = await api("tasks" + (lanes.children.length && !force ? "?revision=" + board.revision : ""));
+        if (!disposed && (!dragSource || duringDrag) && next && (force || next.revision > board.revision || !lanes.children.length)) {
           const firstLoad = !lanes.children.length;
           board = next;
           render();
@@ -913,7 +913,7 @@ function mountTasks(host, state, api, options = {}) {
   const timer = setInterval(() => {
     if (!document.hidden && !pendingWrite) refresh();
   }, 2200);
-  return () => {
+  const dispose = () => {
     state.position = {left: lanes.scrollLeft, top: lanes.scrollTop,
       sidebarTop: options.sidebar?.querySelector('.task-outline')?.scrollTop ?? 0,
       sidebarFocus: taskFocus(options.sidebar), boardFocus: taskFocus(root)};
@@ -929,6 +929,8 @@ function mountTasks(host, state, api, options = {}) {
     });
     root.remove();
   };
+  dispose.forceRefresh = () => refresh(false, true);
+  return dispose;
 }
 export {
   fuzzyCard,

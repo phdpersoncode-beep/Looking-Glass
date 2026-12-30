@@ -1,14 +1,69 @@
 # Database snapshots and Git sync
 
+## Automated Git version control (`looking-glass git`)
+
+The cleanest way to version-control Looking Glass state (discussions, review drafts/history,
+immutable origins, managed images, PDF bookmarks, and Kanban tasks) is enabling Git sync
+once per repository—either from **Changes & checkpoints** in the browser or via:
+
+```bash
+looking-glass git enable           # inside an existing Git repository
+looking-glass git enable --init    # initialize Git first if needed
+```
+
+Enabling Git sync:
+
+- Writes a self-contained `.looking-glass/.gitignore` that ignores `*` (tokens, live
+  `state.sqlite3*`, `maintenance.sqlite3`, backups, caches, trash, and upload bytes) and
+  tracks only `.looking-glass/.gitignore` and `.looking-glass/state.sql`. If an existing
+  repository `.gitignore` ignores `.looking-glass/` as a whole directory, Looking Glass
+  updates that rule cleanly and verifies with `git check-ignore` that all private files
+  remain ignored.
+- Exports `.looking-glass/state.sql` (or restores from it if the clone already contains a
+  snapshot and no local database data exists yet) and keeps the project root and File Tree
+  clutter-free.
+- Installs non-destructive repo-local Git hooks (`pre-commit`, `post-merge`,
+  `post-checkout`), chaining safely with any existing shell hooks and respecting
+  `core.hooksPath` and Git worktrees:
+  - `pre-commit` exports and stages `.looking-glass/state.sql` automatically when local
+    state is ahead. During an active merge/rebase/cherry-pick it never overwrites conflict
+    resolutions and rejects conflict markers in staged `state.sql`.
+  - `post-merge` and `post-checkout` restore `.looking-glass/state.sql` automatically when
+    local SQLite state has not diverged, and coordinate a live reload with a running
+    `looking-glass serve` instance so you do not need to stop or restart the server.
+  - Set `LOOKING_GLASS_NO_GIT_SYNC=1` (or pass `--no-verify` to `git commit`) to bypass
+    hook execution for a single command.
+- Fresh clones that contain `.looking-glass/state.sql` automatically bootstrap
+  `.looking-glass/state.sqlite3` the first time Looking Glass opens the workspace.
+
+Additional `looking-glass git` commands:
+
+```bash
+looking-glass git status
+looking-glass git sync                   # 3-way sync (auto export or live restore)
+looking-glass git sync --prefer-local    # resolve divergence by keeping local SQLite state
+looking-glass git sync --prefer-snapshot # resolve divergence by backing up local DB and loading state.sql
+looking-glass git export [--force]
+looking-glass git restore [--force]      # live-reloads a running server when reachable
+looking-glass git disable                # removes managed hooks and restores private-only .gitignore
+```
+
+Three-way tracking (stored locally in gitignored `.looking-glass/sync-state.json`) prevents
+silent overwrites: if both local SQLite state and `.looking-glass/state.sql` changed
+independently, hooks leave your local database intact and prompt you to resolve explicitly
+in **Changes & checkpoints** or with `looking-glass git sync --prefer-local` /
+`--prefer-snapshot`.
+
+## Low-level offline commands (`looking-glass database`)
+
 `looking-glass database` works directly on a project's
 `.looking-glass/state.sqlite3`, without HTTP or an API token. Set `--root PATH`
 before the operation. Without it, the CLI finds the nearest ancestor containing
-a token or database, including a restored project that has never been served.
-For a fresh clone with no local metadata yet, use `--root .`.
-
-## Commands
+a token, database, or `.looking-glass/state.sql`.
+For a fresh directory with no local metadata yet, use `--root .`.
 
 ```bash
+looking-glass database --root ~/project dump -o .looking-glass/state.sql
 looking-glass database --root ~/project dump -o looking-glass.sql
 looking-glass database --root ~/project dump > looking-glass.sql
 looking-glass database --root ~/clone restore looking-glass.sql
@@ -23,8 +78,9 @@ UTF-8, including redirected pipes on non-UTF-8 systems; SQL output uses LF line
 endings. Invalid UTF-8 input is rejected before the target database is changed.
 File output uses a temporary file in the output directory and
 atomic replacement, so an invalid database or failed export leaves the earlier
-snapshot intact. The parent directory must exist. The CLI refuses to save a dump
-inside `.looking-glass/`, keeping it separate from private runtime files.
+snapshot intact (and skips rewriting identical bytes). The parent directory must exist.
+The CLI allows `.looking-glass/state.sql` or paths outside `.looking-glass/` and refuses
+to overwrite any private runtime file inside `.looking-glass/`.
 
 Export is safe while the server is running: SQLite's backup API takes a consistent
 snapshot, including committed write-ahead-log (WAL) changes and excluding
